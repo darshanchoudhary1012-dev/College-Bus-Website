@@ -45,7 +45,7 @@ header h3 {
     width: 100%;
     height: clamp(240px, 42vw, 620px);
     overflow: hidden;
-    background-color: #000;
+    background-color: var(--light-grey);
 }
 
 .hero img {
@@ -55,8 +55,8 @@ header h3 {
     transform: translateX(-50%);
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    object-position: center bottom;
+    object-fit: contain;
+    object-position: center;
 }
 
 .hero::before {

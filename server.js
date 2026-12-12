@@ -310,6 +310,7 @@ const publicFiles = new Map([
     ["/style.css", ["style.css", "text/css; charset=utf-8"]],
     ["/script.js", ["script.js", "text/javascript; charset=utf-8"]],
     ["/admin.js", ["admin.js", "text/javascript; charset=utf-8"]],
+    ["/BUS.jpeg.jpeg", ["BUS.jpeg.jpeg", "image/jpeg"]],
     ["/image.png", ["image.png", "image/png"]]
 ]);
 
