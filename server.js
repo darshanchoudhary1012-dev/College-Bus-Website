@@ -3,11 +3,13 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
+const { Pool } = require("pg");
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin123";
 const DATABASE_PATH = process.env.DATABASE_PATH || path.join(ROOT, "data", "buses.sqlite");
+const DATABASE_URL = process.env.DATABASE_URL;
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const sessions = new Map();
@@ -16,89 +18,175 @@ const studentSessions = new Map();
 if (IS_PRODUCTION && (!process.env.ADMIN_PASSWORD || ADMIN_PASSWORD === "admin123")) {
     throw new Error("Set a strong ADMIN_PASSWORD before running in production.");
 }
+if (IS_PRODUCTION && !DATABASE_URL) {
+    throw new Error("Set DATABASE_URL to a persistent PostgreSQL database before running in production.");
+}
 const defaultBuses = [
     {
         no: "Bus 45",
-        plate: "MP 09 AB 1234",
-        driverName: "Ramesh Sharma",
-        driverContact: "+91 98765 43210",
+        plate: "MP 00 AB XXXXX",
+        driverName: "Mr.Ramesh Sharma",
+        driverContact: "+91 98765 XXXXX",
         stops: ["Vijay Nagar", "Bapat Square", "Radisson", "College", "Rajwada"],
         dest: "Bansal College Campus"
     },
     {
         no: "Bus 12",
-        plate: "MP 09 CD 5678",
+        plate: "MP 00 CD XXXXX",
         driverName: "Suresh Verma",
-        driverContact: "+91 98765 12345",
+        driverContact: "+91 98765 XXXXX",
         stops: ["Station", "Rajwada", "Mhow Naka", "College"],
         dest: "Bansal College Campus"
     },
     {
         no: "Bus 08",
-        plate: "MP 09 EF 9012",
+        plate: "MP 00 EF XXXXX",
         driverName: "Vikram Singh",
-        driverContact: "+91 98765 67890",
+        driverContact: "+91 98765 XXXXX",
         stops: ["Bhawarkua", "Tower Square", "Sapna Sangeeta", "College"],
         dest: "Bansal College Campus"
     },
     {
         no: "Bus 46",
-        plate: "MP 09 GH 3456",
+        plate: "MP 00 GH 3456",
         driverName: "Anil Patel",
-        driverContact: "+91 98765 98765",
+        driverContact: "+91 98765 XXXXXX",
         stops: ["Hawa Bangla", "Cat Road", "Rau Rangwasa", "Ranjit Hanuman", "60 Fit Footi kothi"],
         dest: "Bansal College Campus"
     }
 ];
 
-fs.mkdirSync(path.dirname(DATABASE_PATH), { recursive: true });
-const database = new DatabaseSync(DATABASE_PATH);
-database.exec(`
-    CREATE TABLE IF NOT EXISTS buses (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        no TEXT NOT NULL,
-        plate TEXT NOT NULL,
-        driverName TEXT NOT NULL,
-        driverContact TEXT NOT NULL,
-        stops TEXT NOT NULL,
-        dest TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS app_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS students (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        roll_no TEXT NOT NULL UNIQUE,
-        password_salt TEXT NOT NULL,
-        password_hash TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-`);
+const database = DATABASE_URL ? null : (() => {
+    fs.mkdirSync(path.dirname(DATABASE_PATH), { recursive: true });
+    return new DatabaseSync(DATABASE_PATH);
+})();
+const postgres = DATABASE_URL ? new Pool({ connectionString: DATABASE_URL }) : null;
 
-const seeded = database.prepare("SELECT value FROM app_settings WHERE key = 'buses_seeded'").get();
-if (!seeded) {
-    const insertBus = database.prepare(
-        "INSERT INTO buses (no, plate, driverName, driverContact, stops, dest) VALUES (?, ?, ?, ?, ?, ?)"
-    );
-    database.exec("BEGIN");
-    try {
-        for (const bus of defaultBuses) {
-            insertBus.run(
-                bus.no,
-                bus.plate,
-                bus.driverName,
-                bus.driverContact,
-                JSON.stringify(bus.stops),
-                bus.dest
-            );
+function postgresSql(sql) {
+    let parameterIndex = 0;
+    return sql.replace(/\?/g, () => `$${++parameterIndex}`);
+}
+
+async function dbAll(sql, ...params) {
+    if (postgres) {
+        const result = await postgres.query(postgresSql(sql), params);
+        return result.rows;
+    }
+    return database.prepare(sql).all(...params);
+}
+
+async function dbGet(sql, ...params) {
+    if (postgres) {
+        const result = await postgres.query(postgresSql(sql), params);
+        return result.rows[0];
+    }
+    return database.prepare(sql).get(...params);
+}
+
+async function dbRun(sql, ...params) {
+    if (postgres) {
+        const result = await postgres.query(postgresSql(sql), params);
+        return {
+            changes: result.rowCount,
+            lastInsertRowid: result.rows[0] && result.rows[0].id
+        };
+    }
+    return database.prepare(sql.replace(/ RETURNING id$/i, "")).run(...params);
+}
+
+async function initializeDatabase() {
+    if (postgres) {
+        const client = await postgres.connect();
+        try {
+            await client.query("BEGIN");
+            await client.query(`
+                CREATE TABLE IF NOT EXISTS buses (
+                    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                    no TEXT NOT NULL,
+                    plate TEXT NOT NULL,
+                    "driverName" TEXT NOT NULL,
+                    "driverContact" TEXT NOT NULL,
+                    stops JSONB NOT NULL,
+                    dest TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS students (
+                    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    roll_no TEXT NOT NULL UNIQUE,
+                    password_salt TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            `);
+            const seeded = await client.query("SELECT value FROM app_settings WHERE key = 'buses_seeded'");
+            if (seeded.rowCount === 0) {
+                for (const bus of defaultBuses) {
+                    await client.query(
+                        'INSERT INTO buses (no, plate, "driverName", "driverContact", stops, dest) VALUES ($1, $2, $3, $4, $5, $6)',
+                        [bus.no, bus.plate, bus.driverName, bus.driverContact, JSON.stringify(bus.stops), bus.dest]
+                    );
+                }
+                await client.query("INSERT INTO app_settings (key, value) VALUES ('buses_seeded', 'true')");
+            }
+            await client.query("COMMIT");
+        } catch (error) {
+            await client.query("ROLLBACK");
+            throw error;
+        } finally {
+            client.release();
         }
-        database.prepare("INSERT INTO app_settings (key, value) VALUES ('buses_seeded', 'true')").run();
-        database.exec("COMMIT");
-    } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
+        return;
+    }
+
+    database.exec(`
+        CREATE TABLE IF NOT EXISTS buses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            no TEXT NOT NULL,
+            plate TEXT NOT NULL,
+            driverName TEXT NOT NULL,
+            driverContact TEXT NOT NULL,
+            stops TEXT NOT NULL,
+            dest TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS students (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            roll_no TEXT NOT NULL UNIQUE,
+            password_salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+    `);
+    if (!database.prepare("SELECT value FROM app_settings WHERE key = 'buses_seeded'").get()) {
+        const insertBus = database.prepare(
+            "INSERT INTO buses (no, plate, driverName, driverContact, stops, dest) VALUES (?, ?, ?, ?, ?, ?)"
+        );
+        database.exec("BEGIN");
+        try {
+            for (const bus of defaultBuses) {
+                insertBus.run(
+                    bus.no,
+                    bus.plate,
+                    bus.driverName,
+                    bus.driverContact,
+                    JSON.stringify(bus.stops),
+                    bus.dest
+                );
+            }
+            database.prepare("INSERT INTO app_settings (key, value) VALUES ('buses_seeded', 'true')").run();
+            database.exec("COMMIT");
+        } catch (error) {
+            database.exec("ROLLBACK");
+            throw error;
+        }
     }
 }
 
@@ -170,7 +258,7 @@ function createStudentSession(response, student) {
     const token = crypto.randomBytes(32).toString("hex");
     studentSessions.set(token, {
         expiresAt: Date.now() + SESSION_TTL_MS,
-        id: student.id,
+        id: Number(student.id),
         name: student.name,
         rollNo: student.roll_no
     });
@@ -212,7 +300,7 @@ function mapBus(row) {
         plate: row.plate,
         driverName: row.driverName,
         driverContact: row.driverContact,
-        stops: JSON.parse(row.stops),
+        stops: Array.isArray(row.stops) ? row.stops : JSON.parse(row.stops),
         dest: row.dest
     };
 }
@@ -242,7 +330,7 @@ const server = http.createServer(async (request, response) => {
                 sendJson(response, 401, { error: "Please log in to view bus routes." });
                 return;
             }
-            const rows = database.prepare("SELECT * FROM buses ORDER BY id").all();
+            const rows = await dbAll('SELECT id, no, plate, "driverName", "driverContact", stops, dest FROM buses ORDER BY id');
             sendJson(response, 200, rows.map(mapBus));
             return;
         }
@@ -274,18 +362,18 @@ const server = http.createServer(async (request, response) => {
                 sendJson(response, 400, { error: "Password must be between 8 and 128 characters." });
                 return;
             }
-            const existingStudent = database.prepare("SELECT id FROM students WHERE roll_no = ?").get(rollNo);
+            const existingStudent = await dbGet("SELECT id FROM students WHERE roll_no = ?", rollNo);
             if (existingStudent) {
                 sendJson(response, 409, { error: "An account with this roll number already exists. Please log in." });
                 return;
             }
             const salt = crypto.randomBytes(16).toString("hex");
             const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
-            const result = database.prepare(
-                "INSERT INTO students (name, roll_no, password_salt, password_hash) VALUES (?, ?, ?, ?)"
-            ).run(name, rollNo, salt, passwordHash);
-            const student = database.prepare("SELECT id, name, roll_no FROM students WHERE id = ?")
-                .get(Number(result.lastInsertRowid));
+            const result = await dbRun(
+                "INSERT INTO students (name, roll_no, password_salt, password_hash) VALUES (?, ?, ?, ?) RETURNING id",
+                name, rollNo, salt, passwordHash
+            );
+            const student = await dbGet("SELECT id, name, roll_no FROM students WHERE id = ?", Number(result.lastInsertRowid));
             createStudentSession(response, student);
             sendJson(response, 201, { authenticated: true, name: student.name, rollNo: student.roll_no });
             return;
@@ -304,7 +392,7 @@ const server = http.createServer(async (request, response) => {
                 return;
             }
             const student = rollNo
-                ? database.prepare("SELECT id, name, roll_no, password_salt, password_hash FROM students WHERE roll_no = ?").get(rollNo)
+                ? await dbGet("SELECT id, name, roll_no, password_salt, password_hash FROM students WHERE roll_no = ?", rollNo)
                 : null;
             const salt = student ? student.password_salt : "invalid-student-login-salt";
             const submittedHash = crypto.scryptSync(password, salt, 64);
@@ -362,9 +450,9 @@ const server = http.createServer(async (request, response) => {
 
         if (pathname === "/api/admin/students" && request.method === "GET") {
             if (!requireAdmin(request, response)) return;
-            const students = database.prepare(
+            const students = await dbAll(
                 "SELECT id, name, roll_no, created_at FROM students ORDER BY created_at DESC, id DESC"
-            ).all();
+            );
             sendJson(response, 200, students);
             return;
         }
@@ -389,12 +477,12 @@ const server = http.createServer(async (request, response) => {
                 return;
             }
             const studentId = Number(studentMatch[1]);
-            const existing = database.prepare("SELECT id FROM students WHERE id = ?").get(studentId);
+            const existing = await dbGet("SELECT id FROM students WHERE id = ?", studentId);
             if (!existing) {
                 sendJson(response, 404, { error: "Student not found." });
                 return;
             }
-            const duplicate = database.prepare("SELECT id FROM students WHERE roll_no = ? AND id != ?").get(rollNo, studentId);
+            const duplicate = await dbGet("SELECT id FROM students WHERE roll_no = ? AND id != ?", rollNo, studentId);
             if (duplicate) {
                 sendJson(response, 409, { error: "Another student already uses this roll number." });
                 return;
@@ -402,19 +490,18 @@ const server = http.createServer(async (request, response) => {
             if (password) {
                 const salt = crypto.randomBytes(16).toString("hex");
                 const passwordHash = crypto.scryptSync(password, salt, 64).toString("hex");
-                database.prepare(
+                await dbRun(
                     "UPDATE students SET name = ?, roll_no = ?, password_salt = ?, password_hash = ? WHERE id = ?"
-                ).run(name, rollNo, salt, passwordHash, studentId);
+                , name, rollNo, salt, passwordHash, studentId);
             } else {
-                database.prepare("UPDATE students SET name = ?, roll_no = ? WHERE id = ?")
-                    .run(name, rollNo, studentId);
+                await dbRun("UPDATE students SET name = ?, roll_no = ? WHERE id = ?", name, rollNo, studentId);
             }
             for (const [token, session] of studentSessions.entries()) {
                 if (session.id === studentId) studentSessions.delete(token);
             }
-            const updated = database.prepare(
+            const updated = await dbGet(
                 "SELECT id, name, roll_no, created_at FROM students WHERE id = ?"
-            ).get(studentId);
+            , studentId);
             sendJson(response, 200, updated);
             return;
         }
@@ -422,7 +509,7 @@ const server = http.createServer(async (request, response) => {
         if (studentMatch && request.method === "DELETE") {
             if (!requireAdmin(request, response)) return;
             const studentId = Number(studentMatch[1]);
-            const result = database.prepare("DELETE FROM students WHERE id = ?").run(studentId);
+            const result = await dbRun("DELETE FROM students WHERE id = ?", studentId);
             if (result.changes === 0) {
                 sendJson(response, 404, { error: "Student not found." });
                 return;
@@ -442,9 +529,8 @@ const server = http.createServer(async (request, response) => {
                 sendJson(response, 400, { error: validationError });
                 return;
             }
-            const result = database.prepare(
-                "INSERT INTO buses (no, plate, driverName, driverContact, stops, dest) VALUES (?, ?, ?, ?, ?, ?)"
-            ).run(
+            const result = await dbRun(
+                'INSERT INTO buses (no, plate, "driverName", "driverContact", stops, dest) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
                 bus.no.trim(),
                 bus.plate.trim(),
                 bus.driverName.trim(),
@@ -452,7 +538,7 @@ const server = http.createServer(async (request, response) => {
                 JSON.stringify(bus.stops.map(stop => stop.trim())),
                 bus.dest.trim()
             );
-            const savedBus = database.prepare("SELECT * FROM buses WHERE id = ?").get(Number(result.lastInsertRowid));
+            const savedBus = await dbGet('SELECT id, no, plate, "driverName", "driverContact", stops, dest FROM buses WHERE id = ?', Number(result.lastInsertRowid));
             sendJson(response, 201, mapBus(savedBus));
             return;
         }
@@ -466,9 +552,8 @@ const server = http.createServer(async (request, response) => {
                 sendJson(response, 400, { error: validationError });
                 return;
             }
-            const result = database.prepare(
-                "UPDATE buses SET no = ?, plate = ?, driverName = ?, driverContact = ?, stops = ?, dest = ? WHERE id = ?"
-            ).run(
+            const result = await dbRun(
+                'UPDATE buses SET no = ?, plate = ?, "driverName" = ?, "driverContact" = ?, stops = ?, dest = ? WHERE id = ?',
                 bus.no.trim(),
                 bus.plate.trim(),
                 bus.driverName.trim(),
@@ -481,14 +566,14 @@ const server = http.createServer(async (request, response) => {
                 sendJson(response, 404, { error: "Bus route not found." });
                 return;
             }
-            const updatedBus = database.prepare("SELECT * FROM buses WHERE id = ?").get(Number(busMatch[1]));
+            const updatedBus = await dbGet('SELECT id, no, plate, "driverName", "driverContact", stops, dest FROM buses WHERE id = ?', Number(busMatch[1]));
             sendJson(response, 200, mapBus(updatedBus));
             return;
         }
 
         if (busMatch && request.method === "DELETE") {
             if (!requireAdmin(request, response)) return;
-            const result = database.prepare("DELETE FROM buses WHERE id = ?").run(Number(busMatch[1]));
+            const result = await dbRun("DELETE FROM buses WHERE id = ?", Number(busMatch[1]));
             if (result.changes === 0) {
                 sendJson(response, 404, { error: "Bus route not found." });
                 return;
@@ -523,9 +608,15 @@ const server = http.createServer(async (request, response) => {
     }
 });
 
-server.listen(PORT, () => {
-    console.log(`College bus website is listening on port ${PORT}`);
-    if (ADMIN_PASSWORD === "admin123") {
-        console.warn("Using the default admin password. Set ADMIN_PASSWORD before deployment.");
-    }
+initializeDatabase().then(() => {
+    server.listen(PORT, () => {
+        console.log(`College bus website is listening on port ${PORT}`);
+        if (ADMIN_PASSWORD === "admin123") {
+            console.warn("Using the default admin password. Set ADMIN_PASSWORD before deployment.");
+        }
+    });
+}).catch(error => {
+    console.error("Could not initialize the database:", error);
+    if (postgres) postgres.end();
+    process.exitCode = 1;
 });

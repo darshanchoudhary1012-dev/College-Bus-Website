@@ -1,6 +1,6 @@
 # College Bus Website
 
-The website uses a Node.js server and a local SQLite database. Bus routes entered in the admin panel are stored in `data/buses.sqlite`; authenticated students can search routes, and admins can view all saved bus details, edit existing routes, and delete routes from the admin list.
+The website uses a Node.js server with SQLite for local development and PostgreSQL for deployment. Set `DATABASE_URL` to use a persistent external database; bus routes and student accounts are then stored there, while authenticated students can search routes and admins can manage them.
 
 ## Run locally
 
@@ -32,6 +32,15 @@ The `/healthz` endpoint is used by Render to check that the service is running. 
 
 ### Free-tier data storage
 
-The app's SQLite database is stored on the service's local filesystem. Render's free web service has an ephemeral filesystem: routes and student accounts can be lost when the service is redeployed or its instance is replaced. The app works for a demo, but do not rely on free-tier SQLite for durable data. For persistence, either change the app to use an external database or use a hosting plan with a persistent disk. For a Render disk mounted at `/var/data`, set `DATABASE_PATH` to `/var/data/buses.sqlite`. Keep database credentials in Render environment variables, never in source control.
+Render's free web service has an ephemeral filesystem, so its local SQLite file can be lost when the service is redeployed or its instance is replaced. To keep data between deploys on the free web service, connect a free PostgreSQL database:
+
+1. Create a PostgreSQL project with a provider such as Neon and copy its connection string (use the provider's SSL-enabled connection string).
+2. In Render, open the web service's **Environment** settings and add `DATABASE_URL` with that connection string. The Blueprint declares it as a value to enter manually.
+3. Keep `ADMIN_PASSWORD` set to a strong value, save the environment changes, and redeploy. Production startup requires both values; without `DATABASE_URL`, the server will stop rather than silently save to an ephemeral SQLite file.
+4. On first startup, the app creates the tables and seeds the sample bus routes if the database is empty. Later changes to routes and student accounts are stored in PostgreSQL.
+
+The database provider's free tier has its own storage, compute, and availability limits; review its current terms and keep backups for important data. Existing records in the old SQLite database are not automatically copied to PostgreSQL. Locally, if `DATABASE_URL` is unset, the app continues to use `data/buses.sqlite`.
+
+Keep database credentials in Render environment variables, never in source control.
 
 The database file is created automatically and is excluded from source control. Back it up when running locally. Production startup refuses to use the default admin password.
