@@ -1,6 +1,8 @@
 const loginOverlay = document.getElementById("loginOverlay");
 const adminMainContent = document.getElementById("adminMainContent");
 const loginError = document.getElementById("loginError");
+const forgotPasswordButton = document.getElementById("forgotPasswordButton");
+const passwordRecoveryHelp = document.getElementById("passwordRecoveryHelp");
 const adminTableBody = document.getElementById("adminTableBody");
 const busForm = document.getElementById("addBusForm");
 const formTitle = document.getElementById("formTitle");
@@ -226,6 +228,11 @@ busForm.addEventListener("submit", addNewBus);
 cancelEditButton.addEventListener("click", resetBusForm);
 document.getElementById("adminPasswordInput").addEventListener("keydown", event => {
     if (event.key === "Enter") verifyPassword();
+});
+forgotPasswordButton.addEventListener("click", () => {
+    const isExpanded = forgotPasswordButton.getAttribute("aria-expanded") === "true";
+    forgotPasswordButton.setAttribute("aria-expanded", String(!isExpanded));
+    passwordRecoveryHelp.hidden = isExpanded;
 });
 studentTableBody.addEventListener("click", event => {
     const editButton = event.target.closest("[data-edit-student-id]");

@@ -11,9 +11,19 @@
         <div class="login-box">
             <h2>Admin Login</h2>
             <p style="color: #666; font-size: 0.9rem; margin-top: 5px;">Enter password to access transport panel</p>
-            <input type="password" id="adminPasswordInput" placeholder="Enter admin password">
+            <input type="password" id="adminPasswordInput" placeholder="Enter admin password" autocomplete="current-password">
             <button type="button" onclick="verifyPassword()">Login</button>
             <p id="loginError" style="color: red; font-size: 0.85rem; display: none; margin-top: 10px;"></p>
+            <button type="button" id="forgotPasswordButton" class="auth-link forgot-password-link" aria-expanded="false" aria-controls="passwordRecoveryHelp">Forgot password?</button>
+            <div id="passwordRecoveryHelp" class="password-recovery-help" hidden>
+                <p><strong>Reset your admin password</strong></p>
+                <p>For security, password recovery is managed by the site owner:</p>
+                <ul>
+                    <li><strong>On Render:</strong> Open your web service's Environment settings, change <code>ADMIN_PASSWORD</code>, then save and redeploy.</li>
+                    <li><strong>Locally:</strong> Set the <code>ADMIN_PASSWORD</code> environment variable in your terminal and restart the server.</li>
+                </ul>
+                <p>Contact the site owner if you don't have access to these settings.</p>
+            </div>
             <p style="margin-top: 15px;"><a href="index.html" style="color: #666; font-size: 0.85rem; text-decoration: none;">← Back to Student Website</a></p>
         </div>
     </div>

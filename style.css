@@ -361,6 +361,44 @@ td {
     cursor: pointer;
 }
 
+.login-box .forgot-password-link {
+    width: auto;
+    margin-top: 12px;
+    margin-left: 0;
+    padding: 0;
+    background: none;
+    color: var(--dark-blue);
+    text-decoration: underline;
+}
+
+.login-box .forgot-password-link:hover {
+    background: none;
+    color: #002244;
+}
+
+.password-recovery-help {
+    margin-top: 14px;
+    padding: 12px;
+    border-radius: 6px;
+    background: #f3f6f9;
+    color: #444;
+    font-size: 0.85rem;
+    text-align: left;
+}
+
+.password-recovery-help p {
+    margin: 0 0 8px;
+}
+
+.password-recovery-help ul {
+    margin: 8px 0;
+    padding-left: 20px;
+}
+
+.password-recovery-help li + li {
+    margin-top: 6px;
+}
+
 .login-box form input {
     display: block;
 }

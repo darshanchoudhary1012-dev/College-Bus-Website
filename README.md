@@ -22,6 +22,13 @@ $env:ADMIN_PASSWORD = "choose-a-strong-password"
 npm start
 ```
 
+If you forget the admin password, use the **Forgot password?** link on the admin login page for reset instructions. The password is managed through the server's `ADMIN_PASSWORD` environment variable:
+
+- On Render, change it in the web service's Environment settings and redeploy.
+- Locally, set it in the terminal and restart the server.
+
+Only someone with access to the hosting or server settings can reset it.
+
 ## Deploy free on Render
 
 1. Push this repository to GitHub.
