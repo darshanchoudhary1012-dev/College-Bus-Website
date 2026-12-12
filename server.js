@@ -18,9 +18,7 @@ const studentSessions = new Map();
 if (IS_PRODUCTION && (!process.env.ADMIN_PASSWORD || ADMIN_PASSWORD === "admin123")) {
     throw new Error("Set a strong ADMIN_PASSWORD before running in production.");
 }
-if (IS_PRODUCTION && !DATABASE_URL) {
-    throw new Error("Set DATABASE_URL to a persistent PostgreSQL database before running in production.");
-}
+ 
 const defaultBuses = [
     {
         no: "Bus 45",
